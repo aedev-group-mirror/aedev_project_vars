@@ -1,5 +1,5 @@
-# THIS FILE IS EXCLUSIVELY MAINTAINED by the project aedev.project_tpls v0.3.109
-""" setup of aedev namespace module portion project_vars: managing project development variables. """
+# THIS FILE IS EXCLUSIVELY MAINTAINED by the project aedev.project_tpls v0.4.109
+""" setup of aedev namespace /home/andi/src/aedev_project_vars portion project_vars: . """
 import pathlib
 import sys
 from typing import Any
@@ -21,19 +21,19 @@ setup_kwargs: dict[str, Any] = {
         'Topic :: Software Development :: Libraries :: Python Modules',
         'Typing :: Typed',
     ],
-    'description': 'aedev namespace module portion project_vars: managing project development variables',
+    'description': 'aedev namespace /home/andi/src/aedev_project_vars portion project_vars: ',
     'extras_require': {
         'dev': [
-            'aedev_project_tpls',
             'aedev_aedev',
+            'aedev_project_tpls',
             'anybadge',
             'flake8',
             'mypy',
             'pylint',
             'pytest',
             'pytest-cov',
-            'typing',
             'types-setuptools',
+            'typing',
         ],
         'docs': [],
         'tests': [
@@ -82,7 +82,7 @@ setup_kwargs: dict[str, Any] = {
     },
     'python_requires': '>=3.12',
     'url': 'https://gitlab.com/aedev-group/aedev_project_vars',
-    'version': '0.3.27',
+    'version': '0.3.28',
     'zip_safe': True,
 }
 

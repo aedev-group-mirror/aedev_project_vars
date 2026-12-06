@@ -145,8 +145,8 @@ individual default values can be configured as OS/shell/console environment vari
 for projects released at `PyPI` at least the author name and a contact email address should be configured,
 because their default values (in :data:`PDV_AUTHOR` and :data:`PDV_AUTHOR_EMAIL`) are empty strings.
 
-the package data resources of a project gets determined by the method :meth:`_find_package_data`. the return
-value gets directly passed to the `package_data` development variable, which will be used to create
+the package data resources of a project gets determined by the method :meth:`~aedev.project_vars._find_package_data`.
+the return value gets directly passed to the `package_data` development variable, which will be used to create
 the ``setup.py`` file of your project (as kwarg passed to :func:`setuptools.setup`).
 """
 # pylint: disable=too-many-lines
@@ -160,7 +160,7 @@ import warnings
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
 from fnmatch import fnmatchcase
-from typing import Any, OrderedDict as OrderedDictType, Union, cast
+from typing import Any, OrderedDict as OrderedDictType, Union
 
 from packaging.version import Version
 from setuptools import find_namespace_packages, find_packages
@@ -169,7 +169,7 @@ from ae.base import (                                                           
     deep_dict_update, evaluate_literal, norm_path,
     os_path_abspath, os_path_join, os_path_isfile, os_path_dirname, os_path_basename, os_path_isdir, os_path_relpath,
     os_path_splitext, read_file, write_file)
-from ae.paths import coll_folders, path_items, skip_py_cache_files, Collector                           # type: ignore
+from ae.paths import CollArgType, coll_folders, path_items, skip_py_cache_files, Collector              # type: ignore
 from ae.core import debug_out                                                                           # type: ignore
 from ae.shell import get_domain_user_var                                                                # type: ignore
 from ae.managed_files import (                             # type: ignore # noqa: F401 # pylint: disable=unused-import
@@ -189,13 +189,15 @@ from aedev.commands import (                                                    
     editable_project_root_path, in_prj_dir_venv, git_remote_domain_group, git_remotes, git_tag_list)
 
 
-__version__ = '0.3.27'
+__version__ = '0.3.28'
 
 
 # PDV_* constants holding default values of all user/project specific configuration  ----------------------------------
 
 ENV_VAR_NAME_PREFIX = 'PDV_'            #: used for env var names and the constant names declared in this module
 
+PDV_AUTHOR = ""                                         #: software developer name; set via OS environment variable/.env
+PDV_AUTHOR_EMAIL = ""                                   #: eMail address of the software developer (set via .env)
 PDV_CODE_LINE_LENGTH = 120                              #: maximum length of a code line
 PDV_COMMIT_MSG_FILE_NAME = COMMIT_MSG_FILE_NAME         #: name of the git commit message file
 
@@ -277,14 +279,14 @@ def find_extra_modules(package_path: str, tpls_folder: str) -> list[str]:
     if not os_path_isdir(package_path):
         return []
 
-    def _select_file(file_path: str) -> bool:
+    def _select_file(file_path: CollArgType) -> bool:
+        # noinspection bad-argument-type
         return (not os_path_relpath(file_path, package_path).replace("\\", "/").startswith(tpls_folder + "/")
                 and os_path_basename(file_path) != '__init__' + '.py')
 
-    def _create_file(file_path: str) -> str:
+    def _create_file(file_path: str | os.PathLike[str]) -> str:
         return os_path_relpath(file_path, package_path).replace("\\", "/").replace("/", ".")[:-len('.py')]
 
-    # noinspection bad-argument-type
     return path_items(os_path_join(package_path, "**", '*' + '.py'), selector=_select_file, creator=_create_file)
 
 
@@ -553,18 +555,55 @@ class ProjectDevVars(dict[str, PdvVarValType]):
         :return:                    special mapping with all the determinable project development variable values.
         """
         assert 'project_path' not in var_values or 'project_name' not in var_values, \
-            f"specify either project_name or project_path not both ({var_values})"
+            f"specify either project_name or project_path, not both ({var_values=})"
 
         super().__init__()
 
-        self.disable_non_string_fetch_warning = False  #: set to `True` to disable warning on access to non-str-value
+        self.disable_non_string_fetch_warning = False   #: set to `True` to disable warning on access to non-str-value
 
-        self._init_pdv(var_values)          # init project vars from constants and OS env overloads
-        self._load_requirements()           # load info from all *requirements.txt files
-        self._load_descriptions()           # load README* files
-        self._compile_remote_vars()         # compile the git host remote values
-        self._compile_setup_kwargs()        # compile 'setup_kwargs' variable value
-        self._compile_dev_vars()            # compile development vars depending on other project dev vars
+        self.update(var_values)                         # preset fixed project dev vars
+
+        project_path, project_name, import_name, py_mo = self._init1_project_path_names_module()
+
+        self._init_from_env(project_path)
+        self.update({k: v for k, v in pdv_default_values().items() if k not in self})
+
+        namespace_name, portion_name, project_type, version_file, py_mo = (
+            self._init2_namespace_portion_type_version_module(import_name, project_path, py_mo))
+
+        if 'project_version' not in self:
+            self['project_version'] = code_file_version(version_file)
+        if 'package_path' not in self:                  # actually used only by the project types: PACKAGE_PRJ, ROOT_PRJ
+            pkg_root = _pp if os_path_isdir(_pp := os_path_join(project_path, "src")) else project_path
+            if namespace_name:                          # namespace/portion-dir for namespace root/package/module
+                self['package_path'] = os_path_join(pkg_root, *namespace_name.split("."), portion_name)
+            elif project_type == PACKAGE_PRJ and not os_path_isfile(os_path_join(pkg_root, '__init__' + '.py')):
+                self['package_path'] = os_path_join(pkg_root, project_name)
+            else:                                       # prj-root for APP_PRJ/DJANGO_PRJ/PLAYGROUND_PRJ
+                self['package_path'] = pkg_root
+        if 'package_data' not in self:
+            self['package_data'] = {"": []} if project_type == PARENT_PRJ else self._find_package_data()
+        if 'pip_name' not in self and project_type in ANY_PRJ_TYPE:
+            self['pip_name'] = py_mo.pip_name
+        if 'project_packages' not in self:
+            if namespace_name:
+                include = [namespace_name + (".*" if project_type in (PACKAGE_PRJ, ROOT_PRJ) else "")]
+                # ae:quick-fix:V0.3.7 added exclude kwarg to not include __enamlcache__ subdir for ae.enaml_app portion
+                self['project_packages'] = find_namespace_packages(where=project_path, exclude=["*__"], include=include)
+            else:
+                self['project_packages'] = find_packages(where=project_path)
+        if 'project_import_names' not in self:          # used for docs/index.rst-template of aedev.project_tpls
+            self['project_import_names'] = import_name if namespace_name else (os.linesep + " " * 4).join(
+                _imp_nam for _imp_nam in self.pdv_val('project_packages')
+                if not any('.' + _excluded in _imp_nam for _excluded in ('migrations', 'templates')))
+
+        self._init3_project_desc_setup_kwargs(namespace_name, portion_name, project_name, project_path, project_type)
+
+        self._load_requirements(namespace_name, project_name, project_path)  # load info from all requirements.txt files
+        self._load_descriptions(project_path)                               # load README* files
+        self._compile_remote_vars(namespace_name, project_name)             # compile the git host remote values
+        self._compile_setup_kwargs(project_type)                            # compile 'setup_kwargs' variable value
+        self._compile_dev_vars(namespace_name, project_path, project_type)  # vars depending on other project dev vars
 
     def __getitem__(self, var_name: str) -> str:
         """ get the string value of the project development variable with the specified var name.
@@ -580,10 +619,8 @@ class ProjectDevVars(dict[str, PdvVarValType]):
             warnings.warn(f" ***  value of '{var_name=}' is not of type str (got {type(value)}). use pdv_val() method!")
         return value
 
-    def _compile_dev_vars(self):
-        namespace_name = self['namespace_name']
-        project_type = self['project_type']
-
+    def _compile_dev_vars(self, namespace_name: str, project_path: str, project_type: str):
+        self['parent_folder'] = os_path_basename(os_path_dirname(project_path))
         self['project_id'] = '_'.join(self[_] for _ in ('repo_domain', 'repo_group', 'project_name', 'project_version'))
         self['project_title'] = (
             " ".join(self[_] for _ in ('portion_name', 'project_type', 'project_version')) + f" in {namespace_name}"
@@ -591,7 +628,7 @@ class ProjectDevVars(dict[str, PdvVarValType]):
             " ".join(self[_] for _ in ('project_name', 'project_type', 'project_version')))
 
         if project_type == ROOT_PRJ:
-            self._compile_namespace_children()
+            self._compile_namespace_children(namespace_name, project_path)
 
         elif project_type == PARENT_PRJ:
             coll = Collector(item_collector=coll_folders)
@@ -602,9 +639,7 @@ class ProjectDevVars(dict[str, PdvVarValType]):
 
         return self
 
-    def _compile_namespace_children(self):
-        namespace_name = self['namespace_name']
-
+    def _compile_namespace_children(self, namespace_name: str, project_path: str):
         imp_names = []
         por_vars = OrderedDict()                                    # por_vars: ChildrenType
         pypi_refs_rst = []
@@ -612,14 +647,14 @@ class ProjectDevVars(dict[str, PdvVarValType]):
         url_prefix = (PYPI_TEST_URL if self['parent_folder'] == TEST_PROJECTS_PARENT_FOLDER else PYPI_ROOT_URL
                       ) + "/project/"
         chi_app_options = self.children_app_options()
-        for project_nam_ver in cast(list[str], self.pdv_val('portions_packages')):
+        parent_path = os_path_dirname(project_path)
+        for project_nam_ver in self.pdv_val('portions_packages'):
             p_name = project_nam_ver.split(PROJECT_VERSION_SEP)[0]
 
             pypi_refs_rst.append(f'* `{p_name} <{url_prefix}{p_name}>`_')
             pypi_refs_md.append(f'* [{p_name}]({url_prefix}{p_name} "{namespace_name} namespace portion {p_name}")')
-
             por_vars[p_name] = chi_pdv = ProjectDevVars(
-                project_path=os_path_join(os_path_dirname(self['project_path']), p_name),
+                project_path=os_path_join(parent_path, p_name),
                 namespace_name=namespace_name,
                 main_app_options=chi_app_options)
 
@@ -628,9 +663,9 @@ class ProjectDevVars(dict[str, PdvVarValType]):
                 imp_names.append(chi_pdv['import_name'] + '.' + e_mod)
 
             assert chi_pdv['package_path'] == os_path_join(
-                os_path_dirname(self['project_path']), p_name, namespace_name, chi_pdv['portion_name']), \
+                parent_path, p_name, namespace_name, chi_pdv['portion_name']), \
                 f"{chi_pdv['package_path']=} != {os_path_join(
-                    os_path_dirname(self['project_path']), p_name, namespace_name, chi_pdv['portion_name'])=}"
+                    parent_path, p_name, namespace_name, chi_pdv['portion_name'])=}"
 
         self['children_project_vars'] = por_vars
 
@@ -639,9 +674,8 @@ class ProjectDevVars(dict[str, PdvVarValType]):
         self['portions_pypi_refs_md'] = sep.join(pypi_refs_md)
         self['portions_import_names'] = (sep + " " * 4).join(sorted(imp_names))
 
-    def _compile_remote_vars(self):
-        project_name = self['project_name']
-        group_prefix = self['namespace_name'] or project_name
+    def _compile_remote_vars(self, namespace_name: str, project_name: str):
+        group_prefix = namespace_name or project_name
         docs_prefix = self['DOCS_SUB_DOMAIN'] or group_prefix
 
         if 'docs_root' not in self:
@@ -665,9 +699,9 @@ class ProjectDevVars(dict[str, PdvVarValType]):
             pypi_test = os_path_basename(os_path_dirname(self['project_path'])) == TEST_PROJECTS_PARENT_FOLDER
             self['pypi_url'] = f"{PYPI_TEST_URL if pypi_test else PYPI_ROOT_URL}/project/{self['pip_name']}"
 
-    def _compile_setup_kwargs(self):
+    def _compile_setup_kwargs(self, project_type: str):
         """ add setup kwargs from pdv values. """
-        kwargs: SetupKwargsType = self.pdv_val('setup_kwargs')  # type: ignore
+        kwargs: SetupKwargsType = self.pdv_val('setup_kwargs')
         for arg_name, var_name in (
                 ('author', 'AUTHOR'), ('author_email', 'AUTHOR_EMAIL'),
                 ('description', 'project_desc'), ('install_requires', 'install_requires'), ('keywords', 'KEYWORDS'),
@@ -704,16 +738,16 @@ class ProjectDevVars(dict[str, PdvVarValType]):
                 f"Programming Language :: Python :: {self['MIN_PYTHON_VERSION'].split('.', maxsplit=1)[0]}",
                 f"Programming Language :: Python :: {self['MIN_PYTHON_VERSION']}",
                 "Topic :: Software Development" + (
-                    " :: Libraries :: Python Modules" if self['project_type'] in (MODULE_PRJ, PACKAGE_PRJ) else ""),
+                    " :: Libraries :: Python Modules" if project_type in (MODULE_PRJ, PACKAGE_PRJ) else ""),
                 "Typing :: Typed",
             ]
 
         if 'extras_require' not in kwargs:
-            doc_req = cast(list[str], self.pdv_val('docs_requires'))
-            tst_req = cast(list[str], self.pdv_val('tests_requires'))
-            kwargs['extras_require'] = {'dev': cast(list[str], self.pdv_val('dev_requires')) + doc_req + tst_req,
-                                        'docs': doc_req,
-                                        'tests': tst_req, }
+            doc_req = self.pdv_val('docs_requires')
+            tst_req = self.pdv_val('tests_requires')
+            dev_req = self.pdv_val('dev_requires')
+            kwargs['extras_require'] = {
+                'dev': sorted(set(dev_req + doc_req + tst_req)), 'docs': doc_req, 'tests': tst_req, }
 
         if 'project_urls' not in kwargs:  # displayed on PyPI
             kwargs['project_urls'] = {'Bug Tracker': self['repo_url'] + self['REPO_ISSUES_SUFFIX'],
@@ -723,7 +757,7 @@ class ProjectDevVars(dict[str, PdvVarValType]):
                                       }
 
         if 'zip_safe' not in kwargs:
-            kwargs['zip_safe'] = not bool(cast(PackageDataType, self.pdv_val('package_data'))[""])
+            kwargs['zip_safe'] = not bool(self.pdv_val('package_data')[""])
 
     def _find_package_data(self) -> PackageDataType:
         """ find doc, template, kv, i18n translation text, image and sound files of an app/package.
@@ -772,6 +806,10 @@ class ProjectDevVars(dict[str, PdvVarValType]):
         return {"": files}
 
     def _init_from_env(self, project_path: str):
+        if 'remote_urls' not in self:       # for _init_from_env()/git_remote_domain_group()
+            self['remote_urls'] = git_remotes(project_path)
+        remote_urls = self.pdv_val('remote_urls')
+
         # read defaults from .git cfg, the environment variables and ``.env`` files in the project root folder and above
         env_val_ini_dir = project_path if os_path_isdir(project_path) else os_path_dirname(project_path)
 
@@ -785,7 +823,7 @@ class ProjectDevVars(dict[str, PdvVarValType]):
                 self['project_path'],
                 origin_name=env_values.get('REMOTE_ORIGIN', PDV_REMOTE_ORIGIN),
                 upstream_name=env_values.get('REMOTE_UPSTREAM', PDV_REMOTE_UPSTREAM),
-                remote_urls=self.pdv_val('remote_urls'))
+                remote_urls=remote_urls)
 
             # prepare cfg var names: repo_domain, web_domain, repo_group, repo_token, web_token, repo_user, web_user
             for var_prefix in ('repo_', 'web_'):
@@ -812,9 +850,7 @@ class ProjectDevVars(dict[str, PdvVarValType]):
                 deep_dict_update(self, env_values, overwrite=False)
                 self.disable_non_string_fetch_warning = False
 
-    def _init_pdv(self, var_values: dict[str, Any]):    # pylint: disable=too-many-branches,too-many-statements
-        self.update(var_values)
-
+    def _init1_project_path_names_module(self):
         project_path = self['project_path'] = norm_path(self['project_path'] or self['project_name'])
 
         if not self['project_name']:
@@ -826,14 +862,10 @@ class ProjectDevVars(dict[str, PdvVarValType]):
             py_mo = PyMo.from_path(project_path, namespace_name=self['namespace_name'])
             self['import_name'] = py_mo.import_name
         import_name = self['import_name']
-        self['parent_folder'] = os_path_basename(os_path_dirname(project_path))
-        if 'remote_urls' not in self:
-            self['remote_urls'] = git_remotes(project_path)  # early cache for _init_from_env/git_remote_domain_group()
 
-        self._init_from_env(project_path)
+        return project_path, project_name, import_name, py_mo
 
-        self.update({k: v for k, v in pdv_default_values().items() if k not in self})
-
+    def _init2_namespace_portion_type_version_module(self, import_name: str, project_path: str, py_mo: PyMo):
         if 'namespace_name' not in self:
             if namespace_name := PyMo(import_name).namespace_name:
                 py_mo = PyMo.from_path(project_path, namespace_name=namespace_name)
@@ -851,27 +883,10 @@ class ProjectDevVars(dict[str, PdvVarValType]):
                                     main_file_path(project_path, project_type, namespace_name=namespace_name))
         version_file = self['version_file']
 
-        if 'project_version' not in self:
-            self['project_version'] = code_file_version(version_file)
-        if 'package_path' not in self:                  # actually used only by the project types: PACKAGE_PRJ, ROOT_PRJ
-            pkg_root = _pp if os_path_isdir(_pp := os_path_join(project_path, "src")) else project_path
-            if namespace_name:                          # namespace/portion-dir for namespace root/package/module
-                self['package_path'] = os_path_join(pkg_root, *namespace_name.split("."), portion_name)
-            elif project_type == PACKAGE_PRJ and not os_path_isfile(os_path_join(pkg_root, '__init__' + '.py')):
-                self['package_path'] = os_path_join(pkg_root, project_name)
-            else:                                       # prj-root for APP_PRJ/DJANGO_PRJ/PLAYGROUND_PRJ
-                self['package_path'] = pkg_root
-        if 'package_data' not in self:
-            self['package_data'] = {"": []} if project_type == PARENT_PRJ else self._find_package_data()
-        if 'pip_name' not in self and project_type in ANY_PRJ_TYPE:
-            self['pip_name'] = py_mo.pip_name
-        if 'project_packages' not in self:
-            if namespace_name:
-                include = [namespace_name + (".*" if project_type in (PACKAGE_PRJ, ROOT_PRJ) else "")]
-                # ae:quick-fix:V0.3.7 added exclude kwarg to not include __enamlcache__ subdir for ae.enaml_app portion
-                self['project_packages'] = find_namespace_packages(where=project_path, exclude=["*__"], include=include)
-            else:
-                self['project_packages'] = find_packages(where=project_path)
+        return namespace_name, portion_name, project_type, version_file, py_mo
+
+    def _init3_project_desc_setup_kwargs(self, namespace_name: str, portion_name: str, project_name: str,
+                                         project_type: str, version_file: str):
         if 'project_desc' not in self:
             if namespace_name:
                 project_desc = f"{namespace_name} {project_type}" if project_type == ROOT_PRJ else \
@@ -918,20 +933,19 @@ class ProjectDevVars(dict[str, PdvVarValType]):
 
         return project_type
 
-    def _load_descriptions(self):
+    def _load_descriptions(self, project_path: str):
         """ load long description from the README file of the project.
 
         :param self:                 dict of project development variables with a `'project_path'` key.
         """
-        path = self['project_path']
-        if os_path_isfile(file := os_path_join(path, 'README.rst')):
+        if os_path_isfile(file := os_path_join(project_path, 'README.rst')):
             self['long_desc_type'] = 'text/x-rst'
             self['long_desc_content'] = read_file(file)
-        elif os_path_isfile(file := os_path_join(path, 'README.md')):
+        elif os_path_isfile(file := os_path_join(project_path, 'README.md')):
             self['long_desc_type'] = 'text/markdown'
             self['long_desc_content'] = read_file(file)
 
-    def _load_requirements(self):
+    def _load_requirements(self, namespace_name: str, project_name: str, project_path: str):
         """ load requirements from the available requirements.txt file(s) of this project.
 
         :param self:                project development variables instance with the following required project dev vars:
@@ -958,9 +972,6 @@ class ProjectDevVars(dict[str, PdvVarValType]):
                         pl.append(line.split(" ")[0])  # remove options, only keeping version number
             return pl
 
-        namespace_name = self['namespace_name']
-        project_name = self['project_name']
-        project_path = self['project_path']
         req_file_name = self['REQ_FILE_NAME']
 
         if 'dev_requires' not in self:
@@ -1029,10 +1040,8 @@ class ProjectDevVars(dict[str, PdvVarValType]):
         warning_error = errors.append if warnings_as_error else warnings.warn
 
         if not self['AUTHOR']:
-            # noinspection PyArgumentList
             warning_error("author name is missing - specify via PDV_AUTHOR in OS environment/.env or config file")
         if not self['AUTHOR_EMAIL']:
-            # noinspection PyArgumentList
             warning_error("author email address is missing - specify via PDV_AUTHOR_EMAIL in OS environment/.env file")
 
         project_path = self['project_path']
@@ -1046,7 +1055,6 @@ class ProjectDevVars(dict[str, PdvVarValType]):
         parent_folders = self.pdv_val('PARENT_FOLDERS')
         parent_folder = os_path_basename(project_path) if project_type == PARENT_PRJ else self['parent_folder']
         if parent_folder not in parent_folders:
-            # noinspection PyArgumentList
             warning_error(f"parent folder name {parent_folder} not in {parent_folders=}; extend via PDV_PARENT_FOLDERS")
 
         if project_type not in (NO_PRJ, PARENT_PRJ) and project_name_guess(project_path) != self['project_name']:

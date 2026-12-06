@@ -226,8 +226,8 @@ class TestHelpers:
         assert 'TEMPLATE_INCLUDE_FILE_PLACEHOLDER_ID' in values
         assert 'TEMPLATE_REPLACE_WITH_PLACEHOLDER_ID' in values
 
-        # PDV_/TEMPLATE_-vars defaults (w/o empty-default-val-vars like namespace_name, PDV_AUTHOR, PDV_DOCS_SUB_DOMAIN)
-        assert len(values) == 33
+        # PDV_/TEMPLATE_-vars defaults (w/o empty-default-val-vars like namespace_name, PDV_DOCS_SUB_DOMAIN)
+        assert len(values) == 35
 
     def test_pdv_env_values_dict(self, monkeypatch):
         dict_var = ENV_VAR_NAME_PREFIX + "DICT_VAR"
@@ -1228,7 +1228,7 @@ class TestProjectDevVars:
         assert pdv.pdv_val('check_reqs_hot') == []
 
         assert pdv.pdv_val('portions_packages') == []
-        assert not pdv.pdv_val('project_packages')
+        assert pdv.pdv_val('project_packages') == []
         assert pdv.pdv_val('package_data') == {'': []}
 
     def test_pdv_str(self, recwarn):
@@ -1362,12 +1362,12 @@ class TestProjectDevVars:
 
         pdv = ProjectDevVars(project_path=project_path)
 
-        assert set(pdv['dev_requires']) == {'ae_b'}
-        assert pdv['docs_requires'] == []
-        assert set(pdv['install_requires']) == pkgs
-        assert pdv['tests_requires'] == []
-        assert pdv['check_reqs_cool'] == []
-        assert set(pdv['check_reqs_hot']) == pkgs
+        assert set(pdv.pdv_val('dev_requires')) == {'ae_b'}
+        assert pdv.pdv_val('docs_requires') == []
+        assert set(pdv.pdv_val('install_requires')) == pkgs
+        assert pdv.pdv_val('tests_requires') == []
+        assert pdv.pdv_val('check_reqs_cool') == []
+        assert set(pdv.pdv_val('check_reqs_hot')) == pkgs
 
     def test_root_project_in_docs(self, tmp_path):
         parent_dir = os_path_join(str(tmp_path), DEF_PROJECT_PARENT_FOLDER)
