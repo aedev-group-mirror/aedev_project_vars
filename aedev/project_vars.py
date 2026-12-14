@@ -189,7 +189,7 @@ from aedev.commands import (                                                    
     editable_project_root_path, in_prj_dir_venv, git_remote_domain_group, git_remotes, git_tag_list)
 
 
-__version__ = '0.3.28'
+__version__ = '0.3.29'
 
 
 # PDV_* constants holding default values of all user/project specific configuration  ----------------------------------
@@ -597,7 +597,7 @@ class ProjectDevVars(dict[str, PdvVarValType]):
                 _imp_nam for _imp_nam in self.pdv_val('project_packages')
                 if not any('.' + _excluded in _imp_nam for _excluded in ('migrations', 'templates')))
 
-        self._init3_project_desc_setup_kwargs(namespace_name, portion_name, project_name, project_path, project_type)
+        self._init3_project_desc_setup_kwargs(namespace_name, portion_name, project_name, project_type, version_file)
 
         self._load_requirements(namespace_name, project_name, project_path)  # load info from all requirements.txt files
         self._load_descriptions(project_path)                               # load README* files
