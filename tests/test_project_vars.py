@@ -3,6 +3,7 @@ import os
 import shutil
 import warnings
 
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -16,7 +17,8 @@ from ae.base import (
 from ae.managed_files import TEMPLATE_PLACEHOLDER_ID_PREFIX
 from aedev.base import (
     APP_PRJ, COMMIT_MSG_FILE_NAME, DEF_PROJECT_PARENT_FOLDER, DJANGO_PRJ, DOCS_FOLDER, MODULE_PRJ, NO_PRJ,
-    PACKAGE_PRJ, PARENT_PRJ, PLAYGROUND_PRJ, ROOT_PRJ, TEMPLATES_FOLDER, TESTS_FOLDER, VERSION_PREFIX, VERSION_QUOTE)
+    PACKAGE_PRJ, PARENT_PRJ, PLAYGROUND_PRJ, ROOT_PRJ, TEMPLATES_FOLDER, TESTS_FOLDER, VERSION_PREFIX, VERSION_QUOTE,
+    code_file_title)
 from aedev.commands import git_clone
 
 
@@ -1064,6 +1066,9 @@ class TestProjectDevVars:
         assert pdv['project_type'] == MODULE_PRJ
         assert pdv['namespace_name'] == ""
         assert pdv['version_file'] == os_path_join(empty_prj_path, tst_project_name + '.py')
+        assert code_file_title(pdv['version_file']) in pdv['project_desc']
+        assert pdv['project_name'] in pdv['project_desc']
+        assert pdv['project_type'] in pdv['project_desc']
 
         pdv = ProjectDevVars(project_name=tst_project_name, project_type=PACKAGE_PRJ, namespace_name=tst_namespace)
 
@@ -1073,6 +1078,10 @@ class TestProjectDevVars:
         assert pdv['project_type'] == PACKAGE_PRJ
         assert pdv['namespace_name'] == tst_namespace
         assert pdv['version_file'] == os_path_join(empty_prj_path, tst_namespace, tst_portion_name, '__init__' + '.py')
+        assert code_file_title(pdv['version_file']) in pdv['project_desc']
+        assert pdv['namespace_name'] in pdv['project_desc']
+        assert pdv['portion_name'] in pdv['project_desc']
+        assert pdv['project_type'] in pdv['project_desc']
 
         monkeypatch.chdir(str(os_path_dirname(new_prj_path)))
 
@@ -1083,6 +1092,9 @@ class TestProjectDevVars:
         assert pdv['project_path'] == new_prj_path
         assert pdv['project_type'] == PACKAGE_PRJ
         assert pdv['version_file'] == os_path_join(new_prj_path, tst_project_name, '__init__' + '.py')
+        assert code_file_title(pdv['version_file']) in pdv['project_desc']
+        assert pdv['project_name'] in pdv['project_desc']
+        assert pdv['project_type'] in pdv['project_desc']
 
         pdv = ProjectDevVars(project_name=tst_project_name, project_type=MODULE_PRJ, namespace_name=tst_namespace)
 
@@ -1091,6 +1103,10 @@ class TestProjectDevVars:
         assert pdv['project_path'] == new_prj_path
         assert pdv['project_type'] == MODULE_PRJ
         assert pdv['version_file'] == os_path_join(new_prj_path, tst_namespace, tst_portion_name + '.py')
+        assert code_file_title(pdv['version_file']) in pdv['project_desc']
+        assert pdv['namespace_name'] in pdv['project_desc']
+        assert pdv['portion_name'] in pdv['project_desc']
+        assert pdv['project_type'] in pdv['project_desc']
 
     def test_ini_pdv_from_project_path(self, empty_prj_path, new_prj_path):
         pdv = ProjectDevVars(project_path=empty_prj_path)
@@ -1232,17 +1248,17 @@ class TestProjectDevVars:
         assert pdv.pdv_val('package_data') == {'': []}
 
     def test_pdv_str(self, recwarn):
-        pdv = ProjectDevVars(a="3")
+        pdv: Any = ProjectDevVars(a="3")
         assert pdv["a"] == "3"
         assert pdv["tst_missing_varname"] == ""
 
-        pdv = ProjectDevVars(a_non_str_type_var=1)
+        pdv = ProjectDevVars(**{'a_non_str_type_var': 1})
 
-        assert pdv.pdv_val('a_non_str_type_var') == 1  # w/o warning
+        assert pdv.pdv_val('a_non_str_type_var') == 1   # w/o warning
 
         assert len(recwarn) == 0
 
-        assert pdv['a_non_str_type_var'] == 1  # with warning
+        assert pdv['a_non_str_type_var'] == 1           # with warning
 
         assert len(recwarn) == 1
         assert "is not of type str" in str(recwarn[0].message)
